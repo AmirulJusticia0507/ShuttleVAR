@@ -88,11 +88,6 @@ Computer vision AI system for badminton matches using single camera static setup
 
 **Local Dataset:** Start collecting local match recordings from GOR with court-side or pole-backed camera angles.
 
-## Priority MVP
-**Focus on Line-Call & Rally Cutter** - These features provide the most immediate value for players. No more debating out/in calls and easy highlight generation.
-
-**Local Dataset:** Start collecting local match recordings from GOR with court-side or pole-backed camera angles.
-
 ## Technical Notes
 - Camera: Minimum 60-120 FPS, minimum 1080p resolution
 - Recommended: Elevated angle from behind the court (not obstructed by players)
