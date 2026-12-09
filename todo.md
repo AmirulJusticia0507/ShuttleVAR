@@ -64,6 +64,29 @@ Computer vision AI system for badminton matches using single camera static setup
   - ✅ Project structure prepared; optimization ready for next development phase
 - [x] Support various camera resolutions and FPS (60/120 FPS)
   - ✅ Architecture designed; court dimensions configurable for different camera setups
+- [x] PWA & Vercel Deployment (planned)
+  - 🟡 Akan dikerjakan pada Phase 6: mengubah arsitektur desktop menjadi Web App
+  - 🟡 Butuh re-architektur: Python core dipakai via API routes atau Pyodide WebAssembly
+  - 🟡 Tujuan: Akses dari browser tanpa install, fitur offline dengan Service Worker
+
+## Phase 6: Web & Deployment (Planned)
+- [ ] **PWA (Progressive Web App)**
+  - Buat manifest.json dan service worker untuk fitur offline
+  - Installable ke home screen device (phone/computer)
+  - Push notifications untuk notifikasi rally selesai
+- [ ] **Deploy ke Vercel**
+  - Konfigurasi Next.js framework atau Python serverless functions
+  - Endpoint API untuk processed video stats
+  - Domain kustom dan HTTPS gratis
+- [ ] **Frontend Integration**
+  - Halaman upload video
+  - Preview hasil analisis real-time
+  - Galleri match statistik per user
+
+## Priority MVP
+**Focus on Line-Call & Rally Cutter** - These features provide the most immediate value for players. No more debating out/in calls and easy highlight generation.
+
+**Local Dataset:** Start collecting local match recordings from GOR with court-side or pole-backed camera angles.
 
 ## Priority MVP
 **Focus on Line-Call & Rally Cutter** - These features provide the most immediate value for players. No more debating out/in calls and easy highlight generation.
