@@ -348,15 +348,19 @@ def cmd_live_camera_analysis(args):
             cv2.putText(display_frame, fps_text, (110, 35), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
 
             # Status bar
-            status_text = f"Players: {len(players)} | Rallies: {len(all_rallies)} | Shuttle: {'Active' if shuttle_detected else 'Tracking'}"
+            status_text = f"Players: {len(players)} | Rallies: {len(all_rallies)} | Shuttle: {'Active' if shuttle_detected else 'Tracking'} | Q/ESC=Quit"
             cv2.putText(display_frame, status_text, (10, display_frame.shape[0] - 20),
                       cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
             
             # Show the frame
             cv2.imshow(window_name, display_frame)
             
+            # Control frame rate - target args.fps (single waitKey so keypress isn't missed)
+            processing_time = (cv2.getTickCount() - start_time) / cv2.getTickFrequency()
+            target_delay = max(1, int(1000 / max(1, args.fps) - processing_time * 1000))
+
             # Handle key presses (focus must be on the OpenCV window)
-            key = cv2.waitKey(1) & 0xFF
+            key = cv2.waitKey(target_delay) & 0xFF
             if key in (ord('q'), ord('Q'), 27):  # Quit (q or ESC)
                 print("\nQuitting live analysis...")
                 break
@@ -374,11 +378,6 @@ def cmd_live_camera_analysis(args):
                     break
             except cv2.error:
                 pass
-
-            # Control frame rate - target args.fps
-            processing_time = (cv2.getTickCount() - start_time) / cv2.getTickFrequency()
-            target_delay = max(1, int(1000 / args.fps - processing_time * 1000))
-            cv2.waitKey(max(1, target_delay))
             
     except KeyboardInterrupt:
         print("\n🛑 Interrupted by user")
