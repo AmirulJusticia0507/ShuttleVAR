@@ -11,20 +11,23 @@ CLASS_NAMES = {
 }
 
 
-def detect_players(frame, model, conf=0.25):
+def detect_players(frame, model=None, conf=0.25):
     """
-    Detect players in frame using YOLO11-Seg.
-    
+    Detect players in frame using YOLO11-Seg/Pose.
+
     Args:
         frame: Input image frame
-        model: YOLO11-Pose or YOLO11-Seg model
+        model: YOLO11-Pose or YOLO11-Seg model (optional)
         conf: Confidence threshold
-    
+
     Returns:
         List of dicts with bbox, mask, and keypoints for each player
     """
+    if frame is None or model is None:
+        return []
+
     results = model(frame, conf=conf, verbose=False)
-    
+
     players = []
     for result in results:
         boxes = result.boxes

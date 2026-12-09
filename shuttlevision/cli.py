@@ -5,6 +5,7 @@ import argparse
 import sys
 import os
 import cv2
+import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -135,7 +136,7 @@ def cmd_file_analysis(args):
     # Export stats
     if args.export_json:
         stats = export_match_stats_json(
-            rallies, match_id=match_id, court_type=args.court_type,
+            rallies, match_id=args.match_id, court_type=args.court_type,
             output_path=args.export_json
         )
         print(f"\nStats exported to: {args.export_json}")
@@ -184,13 +185,15 @@ def cmd_live_camera_analysis(args):
     frame_count = 0
     
     # Collect initial frames for court detection
+    sample_frame = None
     while frame_count < 30:  # About 1 second at 30 FPS
         ret, frame = cap.read()
         if not ret:
-            print("❌ Failed to read frame from camera")
+            print("Failed to read frame from camera during calibration")
             break
         frame_count += 1
-        
+        sample_frame = frame
+
         # Simple: use fixed keypoints based on frame size
         h, w = frame.shape[:2]
         # Store for later use
@@ -201,9 +204,16 @@ def cmd_live_camera_analysis(args):
                 [int(w * 0.9), int(h * 0.9)],      # bottom-right
                 [int(w * 0.1), int(h * 0.9)],      # bottom-left
             ]
-    
+
+    if court_keypoints is None:
+        print("Error: Could not calibrate court (no frames received from camera).")
+        cap.release()
+        return
+
     H, mask = compute_homography(court_keypoints, args.court_type)
-    print(f"✅ Court calibrated: {mask.sum()}/{mask.shape[0]} inliers")
+    inliers = int(mask.sum()) if mask is not None else 0
+    total = int(mask.shape[0]) if mask is not None else 0
+    print(f"Court calibrated: {inliers}/{total} inliers")
     print()
     
     # Initialize trackers and classifiers
@@ -245,6 +255,7 @@ def cmd_live_camera_analysis(args):
                 break
             
             frame_counter += 1
+            players = []
             current_time = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
             
             # Resize frame for faster processing (optional)
@@ -274,6 +285,7 @@ def cmd_live_camera_analysis(args):
                 M = cv2.getPerspectiveTransform(court_pts, target_pts)
                 
                 # 2. Player detection (every few frames for performance)
+                players = []
                 if frame_counter % (frame_skip * 2) == 0:
                     players = detect_players(frame, model=None, conf=0.3)
                 else:
@@ -352,21 +364,20 @@ def cmd_live_camera_analysis(args):
         
         # Export final stats if we have rallies
         if len(all_rallies) > 0:
-            print(f"\n📊 Exporting {len(all_rallies)} rallies from live analysis...")
-            # Pad rally data with what we have
+            print(f"\nExporting {len(all_rallies)} rallies from live analysis...")
+            safe_source = str(args.source).replace(":", "_").replace("\\", "_").replace("/", "_")
+            output_path = f"output/live_match_{safe_source}.json"
             stats = export_match_stats_json(
-                all_rallies, match_id=match_id, court_type=args.court_type,
-                output_path=f"output/live_match_{args.source}.json"
+                all_rallies, match_id=args.match_id, court_type=args.court_type,
+                output_path=output_path
             )
-            print(f"📄 Stats saved to: {stats}")
+            print(f"Stats saved to: {output_path}")
         else:
-            print("\n⚠️  No rallies detected during live analysis")
+            print("\nNo rallies detected during live analysis")
 
 
 def create_synthetic_court_keypoints(court_type="doubles"):
     """Create synthetic court keypoints for homography computation."""
-    h, w = {"singles": (13.4, 5.18), "doubles": (13.4, 6.1)}[court_type]
-    
     # Simulate 4 corner keypoints detected from camera feed
     keypoints = [
         [100, 100],    # top-left (detected pixel coordinate)
@@ -374,10 +385,9 @@ def create_synthetic_court_keypoints(court_type="doubles"):
         [1100, 700],   # bottom-right
         [100, 700],    # bottom-left
     ]
-    
-    from core.court_detection import compute_homography
-    H, mask = compute_homography(keypoints, court_type)
-    return H
+
+    H, _mask = compute_homography(keypoints, court_type)
+    return H, keypoints
 
 
 def main():
