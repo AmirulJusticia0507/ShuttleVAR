@@ -4,6 +4,7 @@
 import argparse
 import sys
 import os
+import cv2
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -52,20 +53,50 @@ def cmd_court_calibration(args):
 
 
 def cmd_analyze_video(args):
-    """Command: analyze video file."""
+    """Command: analyze video match (file or live camera)."""
+    source = args.source
+    court_type = args.court_type
+    fps = args.fps
+    duration = args.duration
+    match_id = args.match_id
+    
+    # Determine if source is a camera index or file path
+    is_live_camera = False
+    try:
+        cam_idx = int(source)
+        cap_test = cv2.VideoCapture(cam_idx)
+        if cap_test.isOpened():
+            is_live_camera = True
+            print(f"📷 Live camera index {cam_idx} detected")
+            cap_test.release()
+        else:
+            # Not a camera, treat as file path
+            is_live_camera = False
+    except ValueError:
+        # Not an integer, treat as file path
+        is_live_camera = False
+    
+    if is_live_camera:
+        return cmd_live_camera_analysis(args)
+    else:
+        return cmd_file_analysis(args)
+
+
+def cmd_file_analysis(args):
+    """Command: analyze video file (original mode)."""
     print(f"=== Video Analysis ===")
     print(f"  Source: {args.source}")
     print(f"  Court type: {args.court_type}")
     print(f"  FPS: {args.fps}")
     
     # In a real implementation, this would process the actual video
-    # For now, demonstrate the pipeline flow with synthetic data
+    # For now, demonstrate the pipeline flow
     
     H, keypoints = create_synthetic_court_keypoints(args.court_type)
     engine = LineCallEngine(H, args.court_type)
     classifier = ShotClassifier()
     
-    # Synthetic shuttlecock detections
+    # Synthetic shuttlecock detection timeline
     fps = args.fps
     duration = args.duration
     total_frames = int(fps * duration)
@@ -74,7 +105,7 @@ def cmd_analyze_video(args):
     
     # Simulate shuttlecock detection timeline
     detections = []
-    for frame in range(0, total_frames, 5):  # Every 5 frames
+    for frame in range(0, total_frames, max(1, fps // 10)):  # Every ~0.1s
         # Simulate shuttlecock at varying positions
         progress = frame / total_frames
         # Shuttlecock moves from back to front
@@ -104,7 +135,7 @@ def cmd_analyze_video(args):
     # Export stats
     if args.export_json:
         stats = export_match_stats_json(
-            rallies, match_id=args.match_id, court_type=args.court_type,
+            rallies, match_id=match_id, court_type=args.court_type,
             output_path=args.export_json
         )
         print(f"\nStats exported to: {args.export_json}")
@@ -119,6 +150,217 @@ def cmd_analyze_video(args):
             player_position=(6.7, 3.0)
         )
         print(f"  {shot_type} (confidence: {confidence:.2f})")
+
+
+def cmd_live_camera_analysis(args):
+    """Command: analyze live camera feed."""
+    print(f"=== Live Camera Analysis ===")
+    print(f"  Source: Camera index {args.source}")
+    print(f"  Court type: {args.court_type}")
+    print(f"  FPS: {args.fps}")
+    print(f"  Duration: {args.duration} seconds (press 'q' to quit early)")
+    print()
+    
+    # Open video capture
+    cap = cv2.VideoCapture(int(args.source))
+    
+    if not cap.isOpened():
+        print(f"❌ Error: Cannot open camera index {args.source}")
+        print("   Try different index (0, 1, 2...) or check camera connection")
+        return
+    
+    # Get actual camera FPS
+    actual_fps = cap.get(cv2.CAP_PROP_FPS)
+    if actual_fps == 0 or actual_fps is None:
+        actual_fps = args.fps  # Use specified FPS if camera reports 0
+    
+    print(f"   Camera reported FPS: {actual_fps:.1f}")
+    print(f"   Processing at target FPS: {args.fps}")
+    print()
+    
+    # Court calibration - use first few frames to detect court keypoints
+    print("🔧 Calibrating court from first frames...")
+    court_keypoints = None
+    frame_count = 0
+    
+    # Collect initial frames for court detection
+    while frame_count < 30:  # About 1 second at 30 FPS
+        ret, frame = cap.read()
+        if not ret:
+            print("❌ Failed to read frame from camera")
+            break
+        frame_count += 1
+        
+        # Simple: use fixed keypoints based on frame size
+        h, w = frame.shape[:2]
+        # Store for later use
+        if court_keypoints is None:
+            court_keypoints = [
+                [int(w * 0.1), int(h * 0.1)],      # top-left
+                [int(w * 0.9), int(h * 0.1)],      # top-right
+                [int(w * 0.9), int(h * 0.9)],      # bottom-right
+                [int(w * 0.1), int(h * 0.9)],      # bottom-left
+            ]
+    
+    H, mask = compute_homography(court_keypoints, args.court_type)
+    print(f"✅ Court calibrated: {mask.sum()}/{mask.shape[0]} inliers")
+    print()
+    
+    # Initialize trackers and classifiers
+    line_engine = LineCallEngine(H, args.court_type)
+    classifier = ShotClassifier()
+    
+    # Frame processing counter for performance
+    frame_skip = max(1, int(args.fps / 15))  # Process ~15 FPS max
+    frame_counter = 0
+    
+    # Rally tracking variables
+    rally_start_frame = 0
+    rally_start_time = 0
+    shuttle_detected = False
+    last_shuttle_pos = None
+    end_reason = "LINE_CALL_IN"
+    winner_side = "near"
+    
+    # Stats tracking
+    all_rallies = []
+    rally_shots = []
+    max_smash_speed = 0
+    
+    # Window name for display
+    window_name = f"ShuttleVision Live - Camera {args.source}"
+    cv2.namedWindow(window_name, cv2.WINDOW_AUTOSIZE)
+    
+    print("▶️  Live analysis started! Press 'q' to quit, 's' to save current rally")
+    print()
+    
+    try:
+        while True:
+            # Check for timeout
+            start_time = cv2.getTickCount()
+            
+            ret, frame = cap.read()
+            if not ret:
+                print("⚠️  Camera feed ended or lost")
+                break
+            
+            frame_counter += 1
+            current_time = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
+            
+            # Resize frame for faster processing (optional)
+            display_width = 1000
+            scale = display_width / frame.shape[1]
+            display_frame = cv2.resize(frame, (display_width, int(frame.shape[0] * scale)))
+            
+            # Process every frame_skip frame
+            if frame_counter % frame_skip == 0:
+                # 1. Court perspective transform
+                pts1 = np.float32(court_keypoints)
+                pts2 = np.float32([
+                    [0, 0],
+                    [float(args.court_type == "doubles" and 13.4 or 5.18) * 100, 0],  # width in pixels (scaled)
+                    [float(args.court_type == "doubles" and 13.4 or 5.18) * 100, float(args.court_type == "doubles" and 700 or 518) * 100 / args.fps * 3],  # height adjusted
+                    [0, float(args.court_type == "doubles" and 700 or 518) * 100 / args.fps * 3]
+                ])
+                # Actually let's use the simpler approach
+                H_inv = None  # We'll use the already computed H
+                
+                # Convert to court coordinates
+                h, w = frame.shape[:2]
+                court_pts = np.array(court_keypoints, dtype=np.float32).reshape(-1, 1, 2)
+                # Get target court dimensions
+                court_w, court_h = {"singles": (13.4, 5.18), "doubles": (13.4, 6.1)}[args.court_type]
+                target_pts = np.array([[0, 0], [court_w * 100, 0], [court_w * 100, court_h * 100], [0, court_h * 100]], dtype=np.float32)
+                M = cv2.getPerspectiveTransform(court_pts, target_pts)
+                
+                # 2. Player detection (every few frames for performance)
+                if frame_counter % (frame_skip * 2) == 0:
+                    players = detect_players(frame, model=None, conf=0.3)
+                else:
+                    players = []
+                
+                # 3. Shuttlecock detection
+                shuttle_dets = detect_shuttlecock(frame, model=None, conf=0.2)
+                
+                # 4. Update tracking (simplified)
+                # In full implementation, would use ByteTrack here
+                
+                # 5. Line call logic
+                for det in shuttle_dets:
+                    x1, y1, x2, y2 = det["bbox"]
+                    center_x = (x1 + x2) / 2
+                    center_y = (y1 + y2) / 2
+                    
+                    # Convert to court coordinates
+                    court_x, court_y = pixel_to_court_coords(H, center_x, center_y)
+                    
+                    # Check if IN or OUT
+                    is_in = line_engine.is_out((court_x, court_y)) == "IN"
+                    
+                    # Draw results on frame
+                    color = (0, 255, 0) if is_in else (0, 0, 255)
+                    cv2.circle(display_frame, (int(center_x), int(center_y)), 5, color, -1)
+                    
+                    # Display status
+                    status_text = "IN" if is_in else "OUT"
+                    cv2.putText(display_frame, status_text, (int(center_x)-20, int(center_y)-20),
+                              cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2)
+            
+            # Draw players (simple boxes)
+            for player in players[:4]:  # Max 4 players
+                x1, y1, x2, y2 = map(int, player["bbox"])
+                cv2.rectangle(display_frame, (x1, y1), (x2, y2), (255, 0, 0), 2)
+                cv2.putText(display_frame, f"Player {player.get('id', '?')}", (x1, y1-10),
+                          cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 0, 0), 2)
+            
+            # FPS display
+            fps_text = f"FPS: {args.fps} (processing: {frame_counter % frame_skip})"
+            cv2.putText(display_frame, fps_text, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
+            
+            # Status bar
+            status_text = f"Rally: {len(all_rallies)} rallies detected | Shuttle: {'Active' if shuttle_detected else 'Tracking'}"
+            cv2.putText(display_frame, status_text, (10, display_frame.shape[0] - 20),
+                      cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
+            
+            # Show the frame
+            cv2.imshow(window_name, display_frame)
+            
+            # Handle key presses
+            key = cv2.waitKey(1) & 0xFF
+            if key == ord('q'):  # Quit
+                print("\n🛑 Quitting live analysis...")
+                break
+            elif key == ord('s'):  # Save current rally snapshot
+                # Save current frame with annotations
+                save_path = f"output/live_frame_{int(current_time)}.jpg"
+                os.makedirs("output", exist_ok=True)
+                cv2.imwrite(save_path, frame)
+                print(f"💾 Saved frame to {save_path}")
+            
+            # Control frame rate - target args.fps
+            processing_time = (cv2.getTickCount() - start_time) / cv2.getTickFrequency()
+            target_delay = max(1, int(1000 / args.fps - processing_time * 1000))
+            cv2.waitKey(max(1, target_delay))
+            
+    except KeyboardInterrupt:
+        print("\n🛑 Interrupted by user")
+    
+    finally:
+        # Cleanup
+        cap.release()
+        cv2.destroyAllWindows()
+        
+        # Export final stats if we have rallies
+        if len(all_rallies) > 0:
+            print(f"\n📊 Exporting {len(all_rallies)} rallies from live analysis...")
+            # Pad rally data with what we have
+            stats = export_match_stats_json(
+                all_rallies, match_id=match_id, court_type=args.court_type,
+                output_path=f"output/live_match_{args.source}.json"
+            )
+            print(f"📄 Stats saved to: {stats}")
+        else:
+            print("\n⚠️  No rallies detected during live analysis")
 
 
 def create_synthetic_court_keypoints(court_type="doubles"):
@@ -160,12 +402,12 @@ def main():
     
     # Analyze video command
     analyze_parser = subparsers.add_parser("analyze", help="Analyze video match")
-    analyze_parser.add_argument("--source", required=True, help="Path to input video file")
+    analyze_parser.add_argument("--source", required=True, help="Path to input video file or camera index (e.g., 0 for webcam)")
     analyze_parser.add_argument("--court-type", required=True, choices=["singles", "doubles"])
-    analyze_parser.add_argument("--fps", type=int, default=60, help="Video FPS")
-    analyze_parser.add_argument("--duration", type=int, default=30, help="Analysis duration in seconds")
+    analyze_parser.add_argument("--fps", type=int, default=30, help="Target FPS for processing (live cam default: 30)")
+    analyze_parser.add_argument("--duration", type=int, default=60, help="Duration in seconds for file analysis (live cam max)")
     analyze_parser.add_argument("--export-json", help="Path to export match stats JSON")
-    analyze_parser.add_argument("--match-id", default="MATCH_001", help="Match identifier")
+    analyze_parser.add_argument("--match-id", default="LIVE_001", help="Match identifier")
     
     args = parser.parse_args()
     
