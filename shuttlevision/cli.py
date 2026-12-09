@@ -355,18 +355,26 @@ def cmd_live_camera_analysis(args):
             # Show the frame
             cv2.imshow(window_name, display_frame)
             
-            # Handle key presses
+            # Handle key presses (focus must be on the OpenCV window)
             key = cv2.waitKey(1) & 0xFF
-            if key == ord('q'):  # Quit
-                print("\n🛑 Quitting live analysis...")
+            if key in (ord('q'), ord('Q'), 27):  # Quit (q or ESC)
+                print("\nQuitting live analysis...")
                 break
             elif key == ord('s'):  # Save current rally snapshot
                 # Save current frame with annotations
                 save_path = f"output/live_frame_{int(current_time)}.jpg"
                 os.makedirs("output", exist_ok=True)
                 cv2.imwrite(save_path, frame)
-                print(f"💾 Saved frame to {save_path}")
-            
+                print(f"Saved frame to {save_path}")
+
+            # Quit if window was closed manually
+            try:
+                if cv2.getWindowProperty(window_name, cv2.WND_PROP_VISIBLE) < 1:
+                    print("\nWindow closed. Quitting live analysis...")
+                    break
+            except cv2.error:
+                pass
+
             # Control frame rate - target args.fps
             processing_time = (cv2.getTickCount() - start_time) / cv2.getTickFrequency()
             target_delay = max(1, int(1000 / args.fps - processing_time * 1000))
