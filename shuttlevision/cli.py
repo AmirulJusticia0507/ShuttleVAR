@@ -302,35 +302,53 @@ def cmd_live_camera_analysis(args):
                     x1, y1, x2, y2 = det["bbox"]
                     center_x = (x1 + x2) / 2
                     center_y = (y1 + y2) / 2
-                    
+
                     # Convert to court coordinates
                     court_x, court_y = pixel_to_court_coords(H, center_x, center_y)
-                    
+
                     # Check if IN or OUT
                     is_in = line_engine.is_out((court_x, court_y)) == "IN"
-                    
-                    # Draw results on frame
+
+                    # Draw results on display frame (scaled)
                     color = (0, 255, 0) if is_in else (0, 0, 255)
-                    cv2.circle(display_frame, (int(center_x), int(center_y)), 5, color, -1)
-                    
+                    dx = int(center_x * scale)
+                    dy = int(center_y * scale)
+                    cv2.circle(display_frame, (dx, dy), 5, color, -1)
+
                     # Display status
                     status_text = "IN" if is_in else "OUT"
-                    cv2.putText(display_frame, status_text, (int(center_x)-20, int(center_y)-20),
+                    cv2.putText(display_frame, status_text, (dx - 20, max(20, dy - 20)),
                               cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2)
             
-            # Draw players (simple boxes)
-            for player in players[:4]:  # Max 4 players
-                x1, y1, x2, y2 = map(int, player["bbox"])
-                cv2.rectangle(display_frame, (x1, y1), (x2, y2), (255, 0, 0), 2)
-                cv2.putText(display_frame, f"Player {player.get('id', '?')}", (x1, y1-10),
-                          cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 0, 0), 2)
-            
+            # Draw players (box + simple body pattern)
+            for idx, player in enumerate(players[:4], start=1):  # Max 4 players
+                x1, y1, x2, y2 = [int(v * scale) for v in player["bbox"]]
+                cv2.rectangle(display_frame, (x1, y1), (x2, y2), (255, 128, 0), 2)
+                # Simple body pattern (head/torso/limb guide lines) as visual overlay
+                cx = (x1 + x2) // 2
+                head_r = max(6, int((x2 - x1) * 0.12))
+                head_c = (cx, y1 + head_r + 4)
+                shoulder_y = y1 + int((y2 - y1) * 0.25)
+                hip_y = y1 + int((y2 - y1) * 0.6)
+                cv2.circle(display_frame, head_c, head_r, (0, 255, 255), 2)
+                cv2.line(display_frame, (cx, head_c[1] + head_r), (cx, hip_y), (0, 255, 255), 2)
+                cv2.line(display_frame, (cx - int((x2-x1)*0.2), shoulder_y), (cx + int((x2-x1)*0.2), shoulder_y), (0, 255, 255), 2)
+                cv2.line(display_frame, (cx, hip_y), (x1 + int((x2-x1)*0.25), y2), (0, 255, 255), 2)
+                cv2.line(display_frame, (cx, hip_y), (x2 - int((x2-x1)*0.25), y2), (0, 255, 255), 2)
+                label = f"Player {player.get('id', idx)}"
+                cv2.putText(display_frame, label, (x1, max(20, y1 - 10)),
+                          cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 128, 0), 2)
+
+            # LIVE badge
+            cv2.rectangle(display_frame, (10, 10), (95, 45), (0, 0, 255), -1)
+            cv2.putText(display_frame, "LIVE", (20, 35), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
+
             # FPS display
-            fps_text = f"FPS: {args.fps} (processing: {frame_counter % frame_skip})"
-            cv2.putText(display_frame, fps_text, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
-            
+            fps_text = f"FPS: {args.fps}"
+            cv2.putText(display_frame, fps_text, (110, 35), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
+
             # Status bar
-            status_text = f"Rally: {len(all_rallies)} rallies detected | Shuttle: {'Active' if shuttle_detected else 'Tracking'}"
+            status_text = f"Players: {len(players)} | Rallies: {len(all_rallies)} | Shuttle: {'Active' if shuttle_detected else 'Tracking'}"
             cv2.putText(display_frame, status_text, (10, display_frame.shape[0] - 20),
                       cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
             

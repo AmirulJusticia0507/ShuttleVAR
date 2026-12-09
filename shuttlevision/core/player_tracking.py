@@ -11,6 +11,107 @@ CLASS_NAMES = {
 }
 
 
+_HOG = None
+_HOG_UNAVAILABLE = False
+_BODY_CASCADE = None
+_BODY_CASCADE_UNAVAILABLE = False
+
+
+def _get_hog_detector():
+    global _HOG, _HOG_UNAVAILABLE
+    if _HOG_UNAVAILABLE:
+        return None
+    if _HOG is None:
+        try:
+            hog = cv2.HOGDescriptor()
+            hog.setSVMDetector(cv2.HOGDescriptor_getDefaultPeopleDetector())
+            _HOG = hog
+        except Exception:
+            _HOG_UNAVAILABLE = True
+            return None
+    return _HOG
+
+
+def _get_body_cascade():
+    global _BODY_CASCADE, _BODY_CASCADE_UNAVAILABLE
+    if _BODY_CASCADE_UNAVAILABLE:
+        return None
+    if _BODY_CASCADE is None:
+        try:
+            cascade_path = None
+            if hasattr(cv2, "data") and hasattr(cv2.data, "haarcascades"):
+                cascade_path = cv2.data.haarcascades + "haarcascade_fullbody.xml"
+            if not cascade_path:
+                _BODY_CASCADE_UNAVAILABLE = True
+                return None
+            cascade = cv2.CascadeClassifier(cascade_path)
+            if cascade.empty():
+                _BODY_CASCADE_UNAVAILABLE = True
+                return None
+            _BODY_CASCADE = cascade
+        except Exception:
+            _BODY_CASCADE_UNAVAILABLE = True
+            return None
+    return _BODY_CASCADE
+
+
+def detect_players_hog(frame, conf=0.25):
+    """Fallback people detector using OpenCV HOG (no ML model weights required)."""
+    if frame is None or frame.size == 0:
+        return []
+
+    hog = _get_hog_detector()
+    if hog is None:
+        return detect_players_haar(frame, conf=conf)
+
+    # Resize for speed/stability
+    scale = 1.0
+    proc = frame
+    if frame.shape[1] > 960:
+        scale = 960 / frame.shape[1]
+        proc = cv2.resize(frame, (960, int(frame.shape[0] * scale)))
+
+    rects, weights = hog.detectMultiScale(proc, winStride=(8, 8), padding=(8, 8), scale=1.05)
+    players = []
+    for (x, y, w, h), weight in zip(rects, weights):
+        score = float(weight)
+        # HOG weights can be >1; normalize loosely
+        norm_conf = max(0.0, min(0.99, 0.4 + (score / 3.0)))
+        if norm_conf < conf:
+            continue
+        if scale != 1.0:
+            x = int(x / scale); y = int(y / scale); w = int(w / scale); h = int(h / scale)
+        players.append({
+            "bbox": [float(x), float(y), float(x + w), float(y + h)],
+            "confidence": norm_conf,
+            "mask": None,
+            "keypoints": None,
+        })
+    return players
+
+
+def detect_players_haar(frame, conf=0.25):
+    """Fallback people detector using Haar cascade (if available)."""
+    if frame is None or frame.size == 0:
+        return []
+    cascade = _get_body_cascade()
+    if cascade is None:
+        return []
+
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    gray = cv2.equalizeHist(gray)
+    rects = cascade.detectMultiScale(gray, scaleFactor=1.05, minNeighbors=3, minSize=(40, 80))
+    players = []
+    for (x, y, w, h) in rects:
+        players.append({
+            "bbox": [float(x), float(y), float(x + w), float(y + h)],
+            "confidence": max(conf, 0.5),
+            "mask": None,
+            "keypoints": None,
+        })
+    return players
+
+
 def detect_players(frame, model=None, conf=0.25):
     """
     Detect players in frame using YOLO11-Seg/Pose.
@@ -23,8 +124,12 @@ def detect_players(frame, model=None, conf=0.25):
     Returns:
         List of dicts with bbox, mask, and keypoints for each player
     """
-    if frame is None or model is None:
+    if frame is None:
         return []
+
+    # Fallback when no model is available
+    if model is None:
+        return detect_players_hog(frame, conf=conf)
 
     results = model(frame, conf=conf, verbose=False)
 
